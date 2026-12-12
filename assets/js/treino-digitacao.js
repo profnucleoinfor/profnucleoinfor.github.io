@@ -129,61 +129,27 @@ const lessons = [
 
 (() => {
   'use strict';
-  const STORAGE_KEY = 'nicDigitaçãoPropositoV6';
+
+  const STORAGE_KEY = 'nicDigitaçãoPropositoV7';
   const $ = id => document.getElementById(id);
-  let state = {};
+
+  // Estado único por navegador (sem identificação de aluno)
+  let state = { lessons: {} };
   try {
-    state = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') || {};
-  } catch {
-    state = {};
-  }
-  let currentKey = '',
-    current = null,
-    textIndex = 0,
-    startTime = null,
-    finished = false,
-    errors = 0,
-    streak = 0,
-    errorChars = {};
-
-  function normalizedKey(name, cls) {
-    return (
-      name
-        .trim()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLowerCase() +
-      '|' +
-      cls
-        .trim()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLowerCase()
-    ).slice(0, 240);
-  }
-
-  function profileKey() {
-    const name = $('studentName')?.value.trim() || '';
-    const cls = $('studentClass')?.value.trim() || '';
-    return name ? normalizedKey(name, cls) : '';
-  }
-
-  function student() {
-    return $('studentName')?.value.trim() || 'Aluno NIC';
-  }
-
-  function profile() {
-    if (!currentKey) return null;
-    if (!state[currentKey]) {
-      state[currentKey] = {
-        name: student(),
-        class: $('studentClass')?.value.trim() || '',
-        lessons: {}
-      };
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+    if (saved && typeof saved === 'object') {
+      state = saved.lessons ? saved : { lessons: saved };
     }
-    if (!state[currentKey].lessons) state[currentKey].lessons = {};
-    return state[currentKey];
+  } catch {
+    state = { lessons: {} };
   }
+
+  let current = null;
+  let textIndex = 0;
+  let startTime = null;
+  let finished = false;
+  let errors = 0;
+  let streak = 0;
 
   function setText(id, text) {
     const el = $(id);
@@ -215,15 +181,11 @@ const lessons = [
   }
 
   function level(xp) {
-    return xp >= 1200
-      ? 'Mestre do Teclado'
-      : xp >= 800
-        ? 'Digitador Avançado'
-        : xp >= 400
-          ? 'Digitador Intermediário'
-          : xp >= 150
-            ? 'Aprendiz Rápido'
-            : 'Iniciante';
+    if (xp >= 1200) return 'Mestre do Teclado';
+    if (xp >= 800) return 'Digitador Avançado';
+    if (xp >= 400) return 'Digitador Intermediário';
+    if (xp >= 150) return 'Aprendiz Rápido';
+    return 'Iniciante';
   }
 
   function feedback(type, msg) {
@@ -240,10 +202,12 @@ const lessons = [
   function renderHome() {
     const grid = $('lessonGrid');
     if (!grid) return;
-    const progress = currentKey && profile() ? profile().lessons : {};
-    let xp = 0,
-      best = 0,
-      done = 0;
+
+    const progress = state.lessons || {};
+    let xp = 0;
+    let best = 0;
+    let done = 0;
+
     lessons.forEach(l => {
       const s = progress[l.id];
       if (s) {
@@ -252,7 +216,9 @@ const lessons = [
         if (s.completed) done++;
       }
     });
+
     const fragment = document.createDocumentFragment();
+
     lessons.forEach(l => {
       const s = progress[l.id];
       const card = document.createElement('button');
@@ -260,15 +226,18 @@ const lessons = [
       card.className = 'lesson';
       card.setAttribute('aria-label', 'Abrir missão ' + l.title);
       card.innerHTML = `<span aria-hidden="true">${l.icon}</span><h3>${l.title}</h3><p>${l.goal}</p>`;
+
       if (s?.completed) {
         const badge = document.createElement('span');
         badge.className = 'badge';
         badge.textContent = `Concluída · ${s.wpm || 0} PPM · ${s.acc || 0}%`;
         card.appendChild(badge);
       }
+
       card.addEventListener('click', () => openLesson(l));
       fragment.appendChild(card);
     });
+
     grid.replaceChildren(fragment);
     setText('doneCount', String(done));
     setText('xpTotal', String(xp));
@@ -279,18 +248,22 @@ const lessons = [
   function renderPerformance() {
     const box = $('performanceSummary');
     if (!box) return;
-    const p = profile();
-    if (!p || !p.lessons || Object.keys(p.lessons).length === 0) {
-      box.textContent =
-        'Informe seu nome na aba Treino de Digitação para consultar seu desempenho.';
+
+    const progress = state.lessons || {};
+    const hasData = Object.keys(progress).length > 0;
+
+    if (!hasData) {
+      box.innerHTML = '<p class="performance-note">Complete algumas missões no Treino de Digitação para ver seu desempenho aqui.</p>';
       return;
     }
-    let xp = 0,
-      best = 0,
-      done = 0,
-      accTotal = 0,
-      count = 0;
-    Object.values(p.lessons).forEach(s => {
+
+    let xp = 0;
+    let best = 0;
+    let done = 0;
+    let accTotal = 0;
+    let count = 0;
+
+    Object.values(progress).forEach(s => {
       xp += s.xp || 0;
       best = Math.max(best, s.wpm || 0);
       if (s.completed) done++;
@@ -299,10 +272,13 @@ const lessons = [
         count++;
       }
     });
+
     const avg = count ? Math.round(accTotal / count) : 0;
+
     box.replaceChildren();
+
     [
-      ['XP', xp],
+      ['XP total', xp],
       ['Melhor PPM', best],
       ['Missões concluídas', done],
       ['Precisão média', `${avg}%`],
@@ -320,35 +296,30 @@ const lessons = [
   }
 
   function openLesson(l) {
-    if (!$('studentName')?.value.trim()) {
-      feedback('warn', 'Digite seu nome antes de começar a missão.');
-      $('studentName')?.focus();
-      return;
-    }
-    currentKey = profileKey();
-    if (!currentKey) return;
-    profile();
     current = l;
     textIndex = 0;
     errors = 0;
     streak = 0;
-    errorChars = {};
     finished = false;
+
     setText('lessonTitle', `${l.icon} ${l.title}`);
     setText('verse', l.verse);
+
     if ($('lessonGrid')) $('lessonGrid').hidden = true;
     if ($('trainScreen')) $('trainScreen').hidden = false;
+
     loadText();
   }
 
   function loadText() {
     if (!current) return;
+
     const text = current.texts[textIndex];
     startTime = null;
     finished = false;
     errors = 0;
     streak = 0;
-    errorChars = {};
+
     const typing = $('typing');
     if (typing) {
       typing.value = '';
@@ -356,6 +327,7 @@ const lessons = [
       typing.className = '';
       typing.focus();
     }
+
     renderTarget(text, '');
     setStyleWidth('progress', '0%');
     setText('timer', '0s');
@@ -364,6 +336,7 @@ const lessons = [
     setText('liveErrors', '0');
     setText('liveStreak', '0');
     hideFeedback();
+
     const result = $('result');
     if (result) result.className = 'result';
   }
@@ -400,25 +373,19 @@ const lessons = [
 
   function checkText() {
     if (!current) return;
+
     const text = current.texts[textIndex];
     const typed = $('typing')?.value || '';
     const m = metrics(text, typed);
+
     if (m.acc >= 90) {
-      feedback(
-        'good',
-        `🌟 <strong>Que legal!</strong> Sua precisão foi de ${m.acc}% e você digitou ${m.wpm} PPM.`
-      );
+      feedback('good', `🌟 <strong>Que legal!</strong> Sua precisão foi de ${m.acc}% e você digitou ${m.wpm} PPM.`);
     } else if (m.acc >= 80) {
-      feedback(
-        'warn',
-        `👍 <strong>Bom trabalho!</strong> Precisão: ${m.acc}%. Vamos tentar novamente, com calma.`
-      );
+      feedback('warn', `👍 <strong>Bom trabalho!</strong> Precisão: ${m.acc}%. Vamos tentar novamente, com calma.`);
     } else {
-      feedback(
-        'bad',
-        `💪 <strong>Vamos tentar de novo!</strong> Precisão: ${m.acc}%. Respire e digite devagar.`
-      );
+      feedback('bad', `💪 <strong>Vamos tentar de novo!</strong> Precisão: ${m.acc}%. Respire e digite devagar.`);
     }
+
     if (m.acc >= 80) {
       if (textIndex < current.texts.length - 1) {
         setTimeout(() => {
@@ -426,36 +393,32 @@ const lessons = [
           loadText();
         }, 900);
       } else {
-        const p = profile();
-        if (!p) return;
-        const progress = p.lessons;
-        const old = progress[current.id] || {
-          xp: 0,
-          wpm: 0,
-          acc: 0,
-          completed: false
-        };
+        // Missão concluída
+        const progress = state.lessons;
+        const old = progress[current.id] || { xp: 0, wpm: 0, acc: 0, completed: false };
         const xp = xpFor(m.wpm, m.acc);
+
         progress[current.id] = {
           xp: Math.max(old.xp || 0, xp),
           wpm: Math.max(old.wpm || 0, m.wpm),
           acc: Math.max(old.acc || 0, m.acc),
           completed: true
         };
+
         save();
         finished = true;
+
         const typing = $('typing');
         if (typing) typing.disabled = true;
+
         setText('finalXp', `${progress[current.id].xp} XP`);
         setText('wpm', String(m.wpm));
         setText('acc', `${m.acc}%`);
         setText('errors', String(errors));
         setText('elapsed', `${Math.round(m.secs)}s`);
         setText('resultVerse', current.verse);
-        setHtml(
-          'coach',
-          `<strong>${level(progress[current.id].xp)}</strong>. Continue praticando postura e precisão.`
-        );
+        setHtml('coach', `<strong>${level(progress[current.id].xp)}</strong>. Continue praticando postura e precisão.`);
+
         const result = $('result');
         if (result) result.className = 'result show';
       }
@@ -466,45 +429,48 @@ const lessons = [
     }
   }
 
+  // Evento de digitação
   const typing = $('typing');
   if (typing) {
     typing.addEventListener('input', () => {
       if (finished || !current) return;
+
       const text = current.texts[textIndex];
       let typed = typing.value;
+
       if (typed.length > text.length) {
         typing.value = typed.slice(0, text.length);
         typed = typing.value;
       }
+
       if (!startTime && typed.length) startTime = Date.now();
+
       const i = typed.length - 1;
       if (i >= 0) {
         if (typed[i] === text[i]) {
           streak++;
           if (streak === 10) {
-            feedback(
-              'good',
-              '🔥 <strong>Muito bem!</strong> Você acertou 10 letras seguidas!'
-            );
+            feedback('good', '🔥 <strong>Muito bem!</strong> Você acertou 10 letras seguidas!');
           }
         } else {
           errors++;
           streak = 0;
-          errorChars[text[i]] = (errorChars[text[i]] || 0) + 1;
           typing.className = 'error';
           setTimeout(() => (typing.className = ''), 150);
         }
       }
+
       renderTarget(text, typed);
       const m = metrics(text, typed);
       updateLive(m.wpm, m.acc, errors, streak);
       setStyleWidth('progress', (typed.length / text.length) * 100 + '%');
       setText('timer', Math.round(m.secs) + 's');
-      if (typing.className === 'error') typing.className = '';
+
       if (typed.length >= text.length) checkText();
     });
   }
 
+  // Botões
   if ($('resetBtn')) $('resetBtn').addEventListener('click', loadText);
 
   if ($('nextTextBtn')) {
@@ -514,10 +480,7 @@ const lessons = [
         textIndex++;
         loadText();
       } else {
-        feedback(
-          'warn',
-          'Este já é o último texto da missão. Finalize para receber seu resultado.'
-        );
+        feedback('warn', 'Este já é o último texto da missão. Continue digitando para finalizar.');
       }
     });
   }
@@ -531,23 +494,11 @@ const lessons = [
   }
 
   if ($('backBtn')) $('backBtn').addEventListener('click', returnHome);
-  if ($('finishBtn')) $('finishBtn').addEventListener('click', returnHome);
   if ($('homeBtn')) $('homeBtn').addEventListener('click', returnHome);
 
-  $('studentName')?.addEventListener('change', syncStudent);
-  $('studentClass')?.addEventListener('change', syncStudent);
+  // Inicialização
+  renderHome();
+  renderPerformance();
 
-  function syncStudent() {
-    currentKey = profileKey();
-    if (currentKey) profile();
-    renderHome();
-    renderPerformance();
-  }
-
-  if (window.NIC?.store && $('studentName')) {
-    $('studentName').value = window.NIC.store.get('nomeAluno', '') || '';
-  }
-
-  syncStudent();
   window.addEventListener('nic:desempenho-aberto', renderPerformance);
 })();
